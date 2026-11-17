@@ -15,5 +15,24 @@ services:
       timeout: 3s
       retries: 10
 
+  migrate:
+    build: .
+    command: ["migrate"]
+    environment: &env
+      HOOKLINE_DATABASE_URL: postgres://hookline:hookline@postgres:5432/hookline?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: .
+    command: ["api"]
+    environment: *env
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:
