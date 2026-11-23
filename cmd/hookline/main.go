@@ -9,10 +9,15 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
-
+	"errors"
+	"flag"
+	"strings"
+	
 	"github.com/ZerroukZakaria/hookline/internal/api"
 	"github.com/ZerroukZakaria/hookline/internal/config"
 	"github.com/ZerroukZakaria/hookline/internal/store"
+	"github.com/ZerroukZakaria/hookline/internal/auth"
+
 )
 
 func main() {
@@ -58,8 +63,10 @@ func run() error {
 		return nil
 	case "api":
 		return runAPI(ctx, logger, cfg, st)
+	case "app":
+		return runApp(ctx, st, os.Args[2:])
 	default:
-		return fmt.Errorf("unknown command %q (want: api, migrate)", cmd)
+		return fmt.Errorf("unknown command %q (want: api, migrate, app)", cmd)
 	}
 }
 
@@ -86,4 +93,31 @@ func runAPI(ctx context.Context, logger *slog.Logger, cfg config.Config, st *sto
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+
+func runApp(ctx context.Context, st *store.Store, args []string) error {
+	if len(args) == 0 || args[0] != "create" {
+		return errors.New("usage: hookline app create --name <name>")
+	}
+	fs := flag.NewFlagSet("app create", flag.ContinueOnError)
+	name := fs.String("name", "", "application name")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*name) == "" {
+		return errors.New("--name is required")
+	}
+
+	key, err := auth.NewKey()
+	if err != nil {
+		return err
+	}
+	id, err := st.CreateApplication(ctx, strings.TrimSpace(*name), key.Hash, key.Prefix)
+	if err != nil {
+		return err
+	}
+	// Plain stdout, not the logger: secrets must never end up in log files.
+	fmt.Printf("application %s created\nAPI key (shown once, store it now): %s\n", id, key.Raw)
+	return nil
 }
