@@ -34,5 +34,14 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  worker:
+    build: .
+    command: ["worker"]
+    environment: *env
+    stop_grace_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully      
+
 volumes:
   pgdata:

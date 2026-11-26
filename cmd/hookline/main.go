@@ -2,22 +2,23 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
-	"errors"
-	"flag"
-	"strings"
-	
-	"github.com/ZerroukZakaria/hookline/internal/api"
-	"github.com/ZerroukZakaria/hookline/internal/config"
-	"github.com/ZerroukZakaria/hookline/internal/store"
-	"github.com/ZerroukZakaria/hookline/internal/auth"
 
+	"github.com/ZerroukZakaria/hookline/internal/api"
+	"github.com/ZerroukZakaria/hookline/internal/auth"
+	"github.com/ZerroukZakaria/hookline/internal/config"
+	"github.com/ZerroukZakaria/hookline/internal/delivery"
+	"github.com/ZerroukZakaria/hookline/internal/store"
+	"github.com/ZerroukZakaria/hookline/internal/worker"
 )
 
 func main() {
@@ -63,10 +64,25 @@ func run() error {
 		return nil
 	case "api":
 		return runAPI(ctx, logger, cfg, st)
+	case "worker":
+		runWorker(ctx, logger, cfg, st)
+		return nil
+	case "all":
+		wctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			runWorker(wctx, logger, cfg, st)
+		}()
+		err := runAPI(wctx, logger, cfg, st)
+		cancel()
+		<-workerDone
+		return err
 	case "app":
 		return runApp(ctx, st, os.Args[2:])
 	default:
-		return fmt.Errorf("unknown command %q (want: api, migrate, app)", cmd)
+		return fmt.Errorf("unknown command %q (want: api, worker, all, migrate, app)", cmd)
 	}
 }
 
@@ -95,6 +111,20 @@ func runAPI(ctx context.Context, logger *slog.Logger, cfg config.Config, st *sto
 	return srv.Shutdown(shutdownCtx)
 }
 
+func runWorker(ctx context.Context, logger *slog.Logger, cfg config.Config, st *store.Store) {
+	sender := delivery.New(cfg.DeliveryTimeout, cfg.RetryDelay)
+	logger.Info("worker started",
+		"concurrency", cfg.WorkerConcurrency, "timeout", cfg.DeliveryTimeout.String(),
+		"lease", cfg.LeaseDuration.String(), "poll_interval", cfg.PollInterval.String(),
+		"retry_delay", cfg.RetryDelay.String())
+	worker.Run(ctx, st, sender, worker.Options{
+		Concurrency:  cfg.WorkerConcurrency,
+		Lease:        cfg.LeaseDuration,
+		PollInterval: cfg.PollInterval,
+		Logger:       logger,
+	})
+	logger.Info("worker stopped")
+}
 
 func runApp(ctx context.Context, st *store.Store, args []string) error {
 	if len(args) == 0 || args[0] != "create" {

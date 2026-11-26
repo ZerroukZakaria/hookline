@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestLoad_DefaultsAndRequired(t *testing.T) {
 	t.Setenv("HOOKLINE_DATABASE_URL", "")
@@ -36,5 +39,64 @@ func TestLoad_AllowHTTPEndpoints(t *testing.T) {
 	t.Setenv("HOOKLINE_ALLOW_HTTP_ENDPOINTS", "maybe")
 	if _, err := Load(); err == nil {
 		t.Fatal("expected error for invalid boolean")
+	}
+}
+
+func TestLoad_WorkerDefaults(t *testing.T) {
+	t.Setenv("HOOKLINE_DATABASE_URL", "postgres://x")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WorkerConcurrency != 10 || cfg.DeliveryTimeout != 10*time.Second ||
+		cfg.LeaseDuration != 30*time.Second || cfg.PollInterval != time.Second ||
+		cfg.RetryDelay != 30*time.Second {
+		t.Errorf("unexpected defaults: %+v", cfg)
+	}
+}
+
+func TestLoad_WorkerOverrides(t *testing.T) {
+	t.Setenv("HOOKLINE_DATABASE_URL", "postgres://x")
+	t.Setenv("HOOKLINE_WORKER_CONCURRENCY", "3")
+	t.Setenv("HOOKLINE_DELIVERY_TIMEOUT", "5s")
+	t.Setenv("HOOKLINE_LEASE_DURATION", "1m")
+	t.Setenv("HOOKLINE_POLL_INTERVAL", "250ms")
+	t.Setenv("HOOKLINE_RETRY_DELAY", "2s")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WorkerConcurrency != 3 || cfg.DeliveryTimeout != 5*time.Second ||
+		cfg.LeaseDuration != time.Minute || cfg.PollInterval != 250*time.Millisecond ||
+		cfg.RetryDelay != 2*time.Second {
+		t.Errorf("overrides not applied: %+v", cfg)
+	}
+}
+
+func TestLoad_WorkerValidation(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		ok   bool
+	}{
+		{"lease exactly twice the timeout", map[string]string{"HOOKLINE_DELIVERY_TIMEOUT": "10s", "HOOKLINE_LEASE_DURATION": "20s"}, true},
+		{"lease too short", map[string]string{"HOOKLINE_DELIVERY_TIMEOUT": "20s", "HOOKLINE_LEASE_DURATION": "30s"}, false},
+		{"zero concurrency", map[string]string{"HOOKLINE_WORKER_CONCURRENCY": "0"}, false},
+		{"non-integer concurrency", map[string]string{"HOOKLINE_WORKER_CONCURRENCY": "abc"}, false},
+		{"bad duration", map[string]string{"HOOKLINE_LEASE_DURATION": "soon"}, false},
+		{"zero poll interval", map[string]string{"HOOKLINE_POLL_INTERVAL": "0s"}, false},
+		{"zero timeout", map[string]string{"HOOKLINE_DELIVERY_TIMEOUT": "0s"}, false},
+		{"zero retry delay", map[string]string{"HOOKLINE_RETRY_DELAY": "0s"}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOOKLINE_DATABASE_URL", "postgres://x")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			if _, err := Load(); (err == nil) != tc.ok {
+				t.Errorf("err = %v, want ok=%v", err, tc.ok)
+			}
+		})
 	}
 }

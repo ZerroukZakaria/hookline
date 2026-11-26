@@ -1,0 +1,121 @@
+// Package worker runs the delivery loop: claim, send, record.
+package worker
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/ZerroukZakaria/hookline/internal/store"
+)
+
+type Store interface {
+	ClaimDeliveries(ctx context.Context, limit int, lease time.Duration) ([]store.Claim, error)
+	CompleteDelivery(ctx context.Context, c store.Claim, r store.AttemptResult) error
+}
+
+type Sender interface {
+	Send(ctx context.Context, c store.Claim) store.AttemptResult
+}
+
+type Options struct {
+	Concurrency  int
+	Lease        time.Duration
+	PollInterval time.Duration
+	Logger       *slog.Logger
+}
+
+const completeTimeout = 10 * time.Second
+
+type runner struct {
+	st     Store
+	sender Sender
+	opts   Options
+	log    *slog.Logger
+}
+
+// Run starts opts.Concurrency workers and blocks until ctx is cancelled and
+// every delivery already in flight has been sent and recorded.
+func Run(ctx context.Context, st Store, sender Sender, opts Options) {
+	if opts.Concurrency < 1 {
+		opts.Concurrency = 1
+	}
+	log := opts.Logger
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	r := &runner{st: st, sender: sender, opts: opts, log: log}
+
+	var wg sync.WaitGroup
+	for i := 0; i < opts.Concurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r.loop(ctx)
+		}()
+	}
+	wg.Wait()
+}
+
+func (r *runner) loop(ctx context.Context) {
+	for ctx.Err() == nil {
+		claims, err := r.st.ClaimDeliveries(ctx, 1, r.opts.Lease)
+		if err != nil {
+			if ctx.Err() == nil {
+				r.log.Error("claim failed", "error", err)
+			}
+			r.sleep(ctx)
+			continue
+		}
+		if len(claims) == 0 {
+			r.sleep(ctx)
+			continue
+		}
+		for _, c := range claims {
+			r.process(ctx, c)
+		}
+	}
+}
+
+func (r *runner) sleep(ctx context.Context) {
+	t := time.NewTimer(r.opts.PollInterval)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}
+
+// process sends one claimed delivery and records the outcome. Shutdown must
+// abort neither the request already underway (the HTTP client's own timeout
+// bounds it) nor the write that records its result, so both use a context
+// detached from cancellation.
+func (r *runner) process(ctx context.Context, c store.Claim) {
+	work := context.WithoutCancel(ctx)
+	res := r.sender.Send(work, c)
+
+	cctx, cancel := context.WithTimeout(work, completeTimeout)
+	defer cancel()
+	err := r.st.CompleteDelivery(cctx, c, res)
+
+	attrs := []any{
+		"delivery_id", c.DeliveryID, "attempt", c.Attempt,
+		"duration_ms", res.Duration.Milliseconds(),
+	}
+	if res.StatusCode != nil {
+		attrs = append(attrs, "status", *res.StatusCode)
+	}
+	switch {
+	case errors.Is(err, store.ErrLeaseLost):
+		r.log.Warn("lease lost; result not applied", attrs...)
+	case err != nil:
+		r.log.Error("could not record delivery result; it will be retried after the lease expires",
+			append(attrs, "error", err)...)
+	case res.Delivered:
+		r.log.Info("delivered", attrs...)
+	default:
+		r.log.Warn("delivery failed", append(attrs, "error", res.Error)...)
+	}
+}
