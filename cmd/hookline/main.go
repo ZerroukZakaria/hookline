@@ -73,7 +73,7 @@ func run() error {
 func runAPI(ctx context.Context, logger *slog.Logger, cfg config.Config, st *store.Store) error {
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           api.NewHandler(st),
+		Handler:           api.NewHandler(st, api.Options{Logger: logger, AllowHTTPEndpoints: cfg.AllowHTTPEndpoints}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

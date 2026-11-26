@@ -13,19 +13,26 @@ import (
 	"github.com/ZerroukZakaria/hookline/internal/store"
 )
 
+// fakeStore satisfies Store. Endpoint methods come from the embedded in-memory fake.
 type fakeStore struct {
 	pingErr   error
 	lookupErr error
+	*memEndpoints
+	*memEvents
 }
 
 func (f fakeStore) Ping(context.Context) error { return f.pingErr }
 
+// "good-key" belongs to app-1, "other-key" to app-2.
 func (f fakeStore) ApplicationIDByKeyHash(_ context.Context, h []byte) (string, error) {
 	if f.lookupErr != nil {
 		return "", f.lookupErr
 	}
-	if bytes.Equal(h, auth.Hash("good-key")) {
+	switch {
+	case bytes.Equal(h, auth.Hash("good-key")):
 		return "app-1", nil
+	case bytes.Equal(h, auth.Hash("other-key")):
+		return "app-2", nil
 	}
 	return "", store.ErrNotFound
 }
@@ -43,7 +50,7 @@ func TestReadyz(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
-			NewHandler(fakeStore{pingErr: tc.err}).ServeHTTP(rec, req)
+			NewHandler(fakeStore{pingErr: tc.err}, Options{}).ServeHTTP(rec, req)
 			if rec.Code != tc.want {
 				t.Errorf("status = %d, want %d", rec.Code, tc.want)
 			}
@@ -68,11 +75,12 @@ func TestAuth(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, "/v1/whoami", nil)
+			req := httptest.NewRequest(http.MethodGet, "/v1/endpoints", nil)
 			if tc.header != "" {
 				req.Header.Set("Authorization", tc.header)
 			}
-			NewHandler(fakeStore{lookupErr: tc.lookupErr}).ServeHTTP(rec, req)
+			h := NewHandler(fakeStore{lookupErr: tc.lookupErr, memEndpoints: newMemEndpoints()}, Options{})
+			h.ServeHTTP(rec, req)
 
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("status = %d, want %d", rec.Code, tc.wantStatus)
@@ -85,14 +93,6 @@ func TestAuth(t *testing.T) {
 				if body.Error.Code != tc.wantCode {
 					t.Errorf("error code = %q, want %q", body.Error.Code, tc.wantCode)
 				}
-				return
-			}
-			var ok map[string]string
-			if err := json.Unmarshal(rec.Body.Bytes(), &ok); err != nil {
-				t.Fatalf("decode body: %v", err)
-			}
-			if ok["application_id"] != "app-1" {
-				t.Errorf("application_id = %q, want app-1", ok["application_id"])
 			}
 		})
 	}

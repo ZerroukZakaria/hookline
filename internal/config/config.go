@@ -2,13 +2,16 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"strconv"
 )
 
 type Config struct {
-	HTTPAddr    string
-	DatabaseURL string
-	LogLevel    string
+	HTTPAddr           string
+	DatabaseURL        string
+	LogLevel           string
+	AllowHTTPEndpoints bool
 }
 
 func Load() (Config, error) {
@@ -20,6 +23,14 @@ func Load() (Config, error) {
 
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("HOOKLINE_DATABASE_URL is required")
+	}
+
+	if v := os.Getenv("HOOKLINE_ALLOW_HTTP_ENDPOINTS"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("HOOKLINE_ALLOW_HTTP_ENDPOINTS must be true or false: %w", err)
+		}
+		cfg.AllowHTTPEndpoints = b
 	}
 	return cfg, nil
 }

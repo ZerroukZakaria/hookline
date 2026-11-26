@@ -46,3 +46,17 @@ func TestParseBearer(t *testing.T) {
 		}
 	}
 }
+
+func TestNewSecret(t *testing.T) {
+	a, err := NewSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := NewSecret()
+	if !strings.HasPrefix(a, "whsec_") {
+		t.Errorf("secret %q missing whsec_ prefix", a)
+	}
+	if a == b {
+		t.Error("two generated secrets are identical")
+	}
+}

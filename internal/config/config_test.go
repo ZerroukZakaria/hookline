@@ -17,3 +17,24 @@ func TestLoad_DefaultsAndRequired(t *testing.T) {
 		t.Errorf("HTTPAddr = %q, want :8080", cfg.HTTPAddr)
 	}
 }
+
+func TestLoad_AllowHTTPEndpoints(t *testing.T) {
+	t.Setenv("HOOKLINE_DATABASE_URL", "postgres://x")
+
+	t.Setenv("HOOKLINE_ALLOW_HTTP_ENDPOINTS", "")
+	cfg, err := Load()
+	if err != nil || cfg.AllowHTTPEndpoints {
+		t.Fatalf("default = (%v, %v), want false", cfg.AllowHTTPEndpoints, err)
+	}
+
+	t.Setenv("HOOKLINE_ALLOW_HTTP_ENDPOINTS", "true")
+	cfg, err = Load()
+	if err != nil || !cfg.AllowHTTPEndpoints {
+		t.Fatalf("true = (%v, %v), want true", cfg.AllowHTTPEndpoints, err)
+	}
+
+	t.Setenv("HOOKLINE_ALLOW_HTTP_ENDPOINTS", "maybe")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for invalid boolean")
+	}
+}

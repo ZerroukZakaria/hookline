@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"log/slog"
 
 	"github.com/ZerroukZakaria/hookline/internal/auth"
 	"github.com/ZerroukZakaria/hookline/internal/store"
@@ -26,7 +27,7 @@ func AppIDFromContext(ctx context.Context) (string, bool) {
 	return id, ok
 }
 
-func requireAuth(keys KeyResolver, next http.Handler) http.Handler {
+func requireAuth(keys KeyResolver, log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := auth.ParseBearer(r.Header.Get("Authorization"))
 		if !ok {
@@ -41,6 +42,7 @@ func requireAuth(keys KeyResolver, next http.Handler) http.Handler {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid or revoked API key")
 		case err != nil:
+			log.Error("api key lookup failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal_error", "internal error")
 		default:
 			next.ServeHTTP(w, r.WithContext(withAppID(r.Context(), appID)))
