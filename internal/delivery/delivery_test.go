@@ -94,6 +94,7 @@ func TestSendHTTPFailure(t *testing.T) {
 
 func TestSendTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body) // lets the server notice the client disconnecting
 		select {
 		case <-r.Context().Done():
 		case <-time.After(5 * time.Second):
