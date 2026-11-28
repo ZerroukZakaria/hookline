@@ -3,8 +3,8 @@ package api
 import (
 	"context"
 	"errors"
-	"net/http"
 	"log/slog"
+	"net/http"
 
 	"github.com/ZerroukZakaria/hookline/internal/auth"
 	"github.com/ZerroukZakaria/hookline/internal/store"

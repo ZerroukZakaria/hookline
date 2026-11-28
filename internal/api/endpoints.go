@@ -1,16 +1,16 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ZerroukZakaria/hookline/internal/auth"
+	"github.com/ZerroukZakaria/hookline/internal/store"
 	"io"
 	"net/http"
 	"time"
-	"bytes"
-	"github.com/ZerroukZakaria/hookline/internal/auth"
-	"github.com/ZerroukZakaria/hookline/internal/store"
 )
 
 const maxBodyBytes = 64 << 10 // 64 KiB for management requests

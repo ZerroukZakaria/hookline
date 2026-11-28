@@ -64,10 +64,10 @@ func TestSendSuccess(t *testing.T) {
 		t.Errorf("body = %s\nwant   %s", got.body, wantBody)
 	}
 	for k, want := range map[string]string{
-		"Content-Type":            "application/json",
-		signing.HeaderEventID:     "ev-1",
-		signing.HeaderEventType:   "order.created",
-		signing.HeaderTimestamp:   "1700000000",
+		"Content-Type":          "application/json",
+		signing.HeaderEventID:   "ev-1",
+		signing.HeaderEventType: "order.created",
+		signing.HeaderTimestamp: "1700000000",
 	} {
 		if v := got.header.Get(k); v != want {
 			t.Errorf("header %s = %q, want %q", k, v, want)
