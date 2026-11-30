@@ -18,6 +18,7 @@ type Store interface {
 	KeyResolver
 	EndpointStore
 	EventStore
+	DeliveryStore
 }
 
 type Options struct {
@@ -49,8 +50,13 @@ func NewHandler(st Store, opts Options) http.Handler {
 	mux.Handle("GET /v1/endpoints/{id}", s.authed(s.getEndpoint))
 	mux.Handle("PATCH /v1/endpoints/{id}", s.authed(s.updateEndpoint))
 	mux.Handle("DELETE /v1/endpoints/{id}", s.authed(s.deleteEndpoint))
+
 	mux.Handle("POST /v1/events", s.authed(s.createEvent))
 	mux.Handle("GET /v1/events/{id}", s.authed(s.getEvent))
+
+	mux.Handle("GET /v1/deliveries", s.authed(s.listDeliveries))
+	mux.Handle("GET /v1/deliveries/{id}", s.authed(s.getDelivery))
+	mux.Handle("POST /v1/deliveries/{id}/replay", s.authed(s.replayDelivery))
 	return mux
 }
 

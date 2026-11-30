@@ -13,12 +13,13 @@ import (
 	"github.com/ZerroukZakaria/hookline/internal/store"
 )
 
-// fakeStore satisfies Store. Endpoint methods come from the embedded in-memory fake.
+// fakeStore satisfies Store. Endpoint, event and delivery methods come from the embedded in-memory fakes.
 type fakeStore struct {
 	pingErr   error
 	lookupErr error
 	*memEndpoints
 	*memEvents
+	*memDeliveries
 }
 
 func (f fakeStore) Ping(context.Context) error { return f.pingErr }

@@ -112,11 +112,17 @@ func runAPI(ctx context.Context, logger *slog.Logger, cfg config.Config, st *sto
 }
 
 func runWorker(ctx context.Context, logger *slog.Logger, cfg config.Config, st *store.Store) {
-	sender := delivery.New(cfg.DeliveryTimeout, cfg.RetryDelay)
+	policy := delivery.RetryPolicy{
+		Base:        cfg.RetryBase,
+		Cap:         cfg.RetryCap,
+		MaxAttempts: cfg.MaxAttempts,
+	}
+	sender := delivery.New(cfg.DeliveryTimeout, policy)
 	logger.Info("worker started",
 		"concurrency", cfg.WorkerConcurrency, "timeout", cfg.DeliveryTimeout.String(),
 		"lease", cfg.LeaseDuration.String(), "poll_interval", cfg.PollInterval.String(),
-		"retry_delay", cfg.RetryDelay.String())
+		"retry_base", cfg.RetryBase.String(), "retry_cap", cfg.RetryCap.String(),
+		"max_attempts", cfg.MaxAttempts)
 	worker.Run(ctx, st, sender, worker.Options{
 		Concurrency:  cfg.WorkerConcurrency,
 		Lease:        cfg.LeaseDuration,

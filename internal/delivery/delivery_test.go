@@ -16,6 +16,15 @@ import (
 	"github.com/ZerroukZakaria/hookline/internal/store"
 )
 
+var testPolicy = RetryPolicy{Base: 10 * time.Second, Cap: time.Hour, MaxAttempts: 5}
+
+// newTestSender returns a Sender whose retry delays carry no jitter: the full computed delay.
+func newTestSender(timeout time.Duration) *Sender {
+	s := New(timeout, testPolicy)
+	s.rand = func() float64 { return 1 }
+	return s
+}
+
 func testClaim(url string) store.Claim {
 	return store.Claim{
 		DeliveryID: "d-1", Attempt: 1, EventID: "ev-1", EventType: "order.created",
@@ -45,7 +54,7 @@ func capturingServer(t *testing.T, status int, respBody string) (*httptest.Serve
 
 func TestSendSuccess(t *testing.T) {
 	srv, ch := capturingServer(t, 200, "ok")
-	s := New(2*time.Second, 30*time.Second)
+	s := newTestSender(2 * time.Second)
 	fixed := time.Unix(1700000000, 0)
 	s.now = func() time.Time { return fixed }
 
@@ -55,8 +64,8 @@ func TestSendSuccess(t *testing.T) {
 	if !res.Delivered || res.StatusCode == nil || *res.StatusCode != 200 || res.Error != "" || res.Snippet != "ok" {
 		t.Fatalf("result = %+v", res)
 	}
-	if res.RetryIn != 0 || !res.StartedAt.Equal(fixed) || res.Duration <= 0 {
-		t.Errorf("timing fields wrong: %+v", res)
+	if res.RetryIn != 0 || res.GiveUp || !res.StartedAt.Equal(fixed) || res.Duration <= 0 {
+		t.Errorf("timing or retry fields wrong: %+v", res)
 	}
 
 	wantBody := `{"id":"ev-1","type":"order.created","created_at":"2026-11-20T10:00:00Z","data":{"order_id":42}}`
@@ -82,12 +91,55 @@ func TestSendSuccess(t *testing.T) {
 
 func TestSendHTTPFailure(t *testing.T) {
 	srv, _ := capturingServer(t, 500, "boom")
-	res := New(2*time.Second, 30*time.Second).Send(context.Background(), testClaim(srv.URL))
+	res := newTestSender(2*time.Second).Send(context.Background(), testClaim(srv.URL))
 
-	if res.Delivered || res.StatusCode == nil || *res.StatusCode != 500 {
+	if res.Delivered || res.GiveUp || res.StatusCode == nil || *res.StatusCode != 500 {
 		t.Fatalf("result = %+v", res)
 	}
-	if res.Error != "HTTP 500" || res.Snippet != "boom" || res.RetryIn != 30*time.Second {
+	if res.Error != "HTTP 500" || res.Snippet != "boom" || res.RetryIn != 10*time.Second {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+func TestSendRetryDelayGrowsWithAttempts(t *testing.T) {
+	srv, _ := capturingServer(t, 500, "")
+	s := newTestSender(2 * time.Second)
+
+	want := map[int]time.Duration{1: 10 * time.Second, 2: 20 * time.Second, 3: 40 * time.Second, 4: 80 * time.Second}
+	for attempt, delay := range want {
+		c := testClaim(srv.URL)
+		c.Attempt = attempt
+		res := s.Send(context.Background(), c)
+		if res.GiveUp || res.RetryIn != delay {
+			t.Errorf("attempt %d: GiveUp=%v RetryIn=%v, want retry in %v", attempt, res.GiveUp, res.RetryIn, delay)
+		}
+	}
+}
+
+func TestSendGivesUpOnTheLastAttempt(t *testing.T) {
+	srv, _ := capturingServer(t, 500, "boom")
+	c := testClaim(srv.URL)
+	c.Attempt = testPolicy.MaxAttempts
+
+	res := newTestSender(2*time.Second).Send(context.Background(), c)
+	if res.Delivered || !res.GiveUp || res.RetryIn != 0 {
+		t.Fatalf("result = %+v, want a final failure with no retry delay", res)
+	}
+	if res.StatusCode == nil || *res.StatusCode != 500 {
+		t.Errorf("status code should still be recorded: %+v", res)
+	}
+	if !strings.Contains(res.Error, "HTTP 500") || !strings.Contains(res.Error, "giving up after 5 attempts") {
+		t.Errorf("Error = %q", res.Error)
+	}
+}
+
+func TestSendSuccessOnTheLastAttemptIsDelivered(t *testing.T) {
+	srv, _ := capturingServer(t, 200, "ok")
+	c := testClaim(srv.URL)
+	c.Attempt = testPolicy.MaxAttempts
+
+	res := newTestSender(2*time.Second).Send(context.Background(), c)
+	if !res.Delivered || res.GiveUp || res.Error != "" {
 		t.Errorf("result = %+v", res)
 	}
 }
@@ -102,11 +154,11 @@ func TestSendTimeout(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res := New(50*time.Millisecond, time.Minute).Send(context.Background(), testClaim(srv.URL))
+	res := newTestSender(50*time.Millisecond).Send(context.Background(), testClaim(srv.URL))
 	if res.Delivered || res.StatusCode != nil || !strings.Contains(res.Error, "timeout") {
 		t.Errorf("result = %+v", res)
 	}
-	if res.RetryIn != time.Minute {
+	if res.RetryIn != 10*time.Second {
 		t.Errorf("RetryIn = %v", res.RetryIn)
 	}
 }
@@ -122,7 +174,7 @@ func TestSendDoesNotFollowRedirects(t *testing.T) {
 	}))
 	defer redirector.Close()
 
-	res := New(2*time.Second, time.Minute).Send(context.Background(), testClaim(redirector.URL))
+	res := newTestSender(2*time.Second).Send(context.Background(), testClaim(redirector.URL))
 	if res.Delivered || res.StatusCode == nil || *res.StatusCode != 302 || !strings.Contains(res.Error, "HTTP 302") {
 		t.Errorf("result = %+v", res)
 	}
@@ -133,7 +185,7 @@ func TestSendDoesNotFollowRedirects(t *testing.T) {
 
 func TestSendLimitsResponseSnippet(t *testing.T) {
 	srv, _ := capturingServer(t, 200, strings.Repeat("x", 1<<20))
-	res := New(5*time.Second, time.Minute).Send(context.Background(), testClaim(srv.URL))
+	res := newTestSender(5*time.Second).Send(context.Background(), testClaim(srv.URL))
 	if !res.Delivered || len(res.Snippet) != maxSnippetBytes {
 		t.Errorf("delivered=%v snippet length=%d, want true and %d", res.Delivered, len(res.Snippet), maxSnippetBytes)
 	}
@@ -141,7 +193,7 @@ func TestSendLimitsResponseSnippet(t *testing.T) {
 
 func TestSendFreshTimestampPerAttempt(t *testing.T) {
 	srv, ch := capturingServer(t, 200, "")
-	s := New(2*time.Second, time.Minute)
+	s := newTestSender(2 * time.Second)
 	var n int64
 	s.now = func() time.Time { n += 10; return time.Unix(1700000000+n, 0) }
 
@@ -179,8 +231,8 @@ func TestSendConnectionFailures(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			res := New(time.Second, time.Minute).Send(tc.ctx, testClaim(tc.url))
-			if res.Delivered || res.StatusCode != nil || res.Error == "" || res.RetryIn != time.Minute {
+			res := newTestSender(time.Second).Send(tc.ctx, testClaim(tc.url))
+			if res.Delivered || res.StatusCode != nil || res.Error == "" || res.RetryIn != 10*time.Second {
 				t.Errorf("result = %+v", res)
 			}
 		})

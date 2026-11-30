@@ -18,7 +18,9 @@ type Config struct {
 	DeliveryTimeout   time.Duration
 	LeaseDuration     time.Duration
 	PollInterval      time.Duration
-	RetryDelay        time.Duration
+	RetryBase         time.Duration
+	RetryCap          time.Duration
+	MaxAttempts       int
 }
 
 func Load() (Config, error) {
@@ -47,7 +49,13 @@ func Load() (Config, error) {
 	if cfg.PollInterval, err = getDuration("HOOKLINE_POLL_INTERVAL", time.Second); err != nil {
 		return Config{}, err
 	}
-	if cfg.RetryDelay, err = getDuration("HOOKLINE_RETRY_DELAY", 30*time.Second); err != nil {
+	if cfg.RetryBase, err = getDuration("HOOKLINE_RETRY_BASE", 10*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.RetryCap, err = getDuration("HOOKLINE_RETRY_CAP", time.Hour); err != nil {
+		return Config{}, err
+	}
+	if cfg.MaxAttempts, err = getInt("HOOKLINE_MAX_ATTEMPTS", 10); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.validate(); err != nil {
@@ -64,8 +72,12 @@ func (c Config) validate() error {
 		return errors.New("HOOKLINE_DELIVERY_TIMEOUT must be positive")
 	case c.PollInterval <= 0:
 		return errors.New("HOOKLINE_POLL_INTERVAL must be positive")
-	case c.RetryDelay <= 0:
-		return errors.New("HOOKLINE_RETRY_DELAY must be positive")
+	case c.RetryBase <= 0:
+		return errors.New("HOOKLINE_RETRY_BASE must be positive")
+	case c.RetryCap < c.RetryBase:
+		return fmt.Errorf("HOOKLINE_RETRY_CAP (%v) must be at least HOOKLINE_RETRY_BASE (%v)", c.RetryCap, c.RetryBase)
+	case c.MaxAttempts < 1:
+		return errors.New("HOOKLINE_MAX_ATTEMPTS must be at least 1")
 	case c.LeaseDuration < 2*c.DeliveryTimeout:
 		return fmt.Errorf("HOOKLINE_LEASE_DURATION (%v) must be at least twice HOOKLINE_DELIVERY_TIMEOUT (%v)",
 			c.LeaseDuration, c.DeliveryTimeout)

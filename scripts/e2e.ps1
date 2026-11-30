@@ -9,7 +9,9 @@ docker compose up -d --wait postgres
 Get-Process hookline, receiver -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 1
 
-$env:HOOKLINE_RETRY_DELAY = "3s"
+$env:HOOKLINE_RETRY_BASE = "2s"
+$env:HOOKLINE_RETRY_CAP = "6s"
+$env:HOOKLINE_MAX_ATTEMPTS = "4"
 $env:HOOKLINE_DELIVERY_TIMEOUT = "3s"
 $env:HOOKLINE_LEASE_DURATION = "10s"
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -25,13 +26,14 @@ const (
 )
 
 type Sender struct {
-	client     *http.Client
-	retryDelay time.Duration
-	now        func() time.Time
+	client *http.Client
+	policy RetryPolicy
+	now    func() time.Time
+	rand   func() float64
 }
 
 // New returns a Sender. Redirects are never followed: a 3xx counts as a failure.
-func New(timeout, retryDelay time.Duration) *Sender {
+func New(timeout time.Duration, policy RetryPolicy) *Sender {
 	return &Sender{
 		client: &http.Client{
 			Timeout: timeout,
@@ -39,8 +41,9 @@ func New(timeout, retryDelay time.Duration) *Sender {
 				return http.ErrUseLastResponse
 			},
 		},
-		retryDelay: retryDelay,
-		now:        time.Now,
+		policy: policy,
+		now:    time.Now,
+		rand:   rand.Float64,
 	}
 }
 
@@ -52,15 +55,24 @@ type envelope struct {
 }
 
 // Send makes one delivery attempt. It never returns an error: every outcome,
-// including network failures, is described by the AttemptResult.
+// including network failures, is described by the AttemptResult. A failed
+// attempt either carries a RetryIn delay or, when the retry budget (counted
+// since the last replay) is exhausted, GiveUp.
 func (s *Sender) Send(ctx context.Context, c store.Claim) store.AttemptResult {
 	startedAt := s.now()
 	t0 := time.Now()
 	res := store.AttemptResult{StartedAt: startedAt}
 	finish := func() store.AttemptResult {
 		res.Duration = time.Since(t0)
-		if !res.Delivered {
-			res.RetryIn = s.retryDelay
+		if res.Delivered {
+			return res
+		}
+		used := c.AttemptsUsed()
+		if s.policy.Exhausted(used) {
+			res.GiveUp = true
+			res.Error = fmt.Sprintf("%s (giving up after %d attempts)", res.Error, used)
+		} else {
+			res.RetryIn = s.policy.Delay(used, s.rand)
 		}
 		return res
 	}

@@ -26,6 +26,7 @@ const (
 type Claim struct {
 	DeliveryID     string
 	Attempt        int // attempt number AND fencing token: it increases on every claim
+	ReplayBase     int // attempt count at the last replay; 0 if never replayed
 	EventID        string
 	EventType      string
 	EventCreatedAt time.Time
@@ -35,10 +36,15 @@ type Claim struct {
 	Secret         string
 }
 
+// AttemptsUsed is how many attempts this claim is within the current retry
+// budget: the attempt number minus the attempts used before the last replay.
+func (c Claim) AttemptsUsed() int { return c.Attempt - c.ReplayBase }
+
 // AttemptResult describes how one delivery attempt went.
 type AttemptResult struct {
 	Delivered  bool
-	RetryIn    time.Duration // when !Delivered: delay before the next attempt
+	GiveUp     bool          // when !Delivered: this failure is final, mark the delivery dead
+	RetryIn    time.Duration // when !Delivered && !GiveUp: delay before the next attempt
 	StartedAt  time.Time
 	Duration   time.Duration
 	StatusCode *int   // nil when no HTTP response was received
@@ -64,9 +70,9 @@ WITH picked AS (
            attempt_count = d.attempt_count + 1
       FROM picked
      WHERE d.id = picked.id
- RETURNING d.id, d.event_id, d.endpoint_id, d.attempt_count, d.next_attempt_at
+ RETURNING d.id, d.event_id, d.endpoint_id, d.attempt_count, d.replay_base, d.next_attempt_at
 )
-SELECT c.id::text, c.attempt_count, ev.id::text, ev.type, ev.payload, ev.created_at,
+SELECT c.id::text, c.attempt_count, c.replay_base, ev.id::text, ev.type, ev.payload, ev.created_at,
        e.id::text, e.url, e.secret
   FROM claimed c
   JOIN events ev ON ev.id = c.event_id
@@ -90,7 +96,7 @@ func (s *Store) ClaimDeliveries(ctx context.Context, limit int, lease time.Durat
 	claims, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Claim, error) {
 		var c Claim
 		var payload []byte
-		err := r.Scan(&c.DeliveryID, &c.Attempt, &c.EventID, &c.EventType, &payload,
+		err := r.Scan(&c.DeliveryID, &c.Attempt, &c.ReplayBase, &c.EventID, &c.EventType, &payload,
 			&c.EventCreatedAt, &c.EndpointID, &c.URL, &c.Secret)
 		c.Payload = json.RawMessage(payload)
 		return c, err
@@ -108,9 +114,10 @@ SELECT $1::uuid, $2::int, $3::timestamptz, $4::int, $5::int, NULLIF($6::text, ''
  WHERE EXISTS (SELECT 1 FROM deliveries WHERE id = $1::uuid)`
 
 // CompleteDelivery records the outcome of an attempt. On success the delivery
-// becomes 'delivered'. On failure it stays 'pending' and becomes due again after
-// r.RetryIn. The attempt itself is always recorded when the delivery still exists,
-// because the HTTP request really happened.
+// becomes 'delivered'. On a final failure (r.GiveUp) it becomes 'dead'. On any
+// other failure it stays 'pending' and becomes due again after r.RetryIn. The
+// attempt itself is always recorded when the delivery still exists, because
+// the HTTP request really happened.
 //
 // If another worker has claimed the delivery since (or it already finished),
 // the state is left untouched and ErrLeaseLost is returned.
@@ -122,13 +129,20 @@ func (s *Store) CompleteDelivery(ctx context.Context, c Claim, r AttemptResult) 
 	defer tx.Rollback(ctx) // no-op after a successful commit
 
 	var tag pgconn.CommandTag
-	if r.Delivered {
+	switch {
+	case r.Delivered:
 		tag, err = tx.Exec(ctx,
 			`UPDATE deliveries
 			    SET state = 'delivered', delivered_at = now(), locked_until = NULL, last_error = NULL
 			  WHERE id = $1 AND attempt_count = $2 AND state = 'pending'`,
 			c.DeliveryID, c.Attempt)
-	} else {
+	case r.GiveUp:
+		tag, err = tx.Exec(ctx,
+			`UPDATE deliveries
+			    SET state = 'dead', locked_until = NULL, last_error = NULLIF($3::text, '')
+			  WHERE id = $1 AND attempt_count = $2 AND state = 'pending'`,
+			c.DeliveryID, c.Attempt, sanitizeText(r.Error, maxLastErrorBytes))
+	default:
 		tag, err = tx.Exec(ctx,
 			`UPDATE deliveries
 			    SET locked_until = NULL,

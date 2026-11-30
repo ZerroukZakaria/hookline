@@ -50,7 +50,7 @@ func TestLoad_WorkerDefaults(t *testing.T) {
 	}
 	if cfg.WorkerConcurrency != 10 || cfg.DeliveryTimeout != 10*time.Second ||
 		cfg.LeaseDuration != 30*time.Second || cfg.PollInterval != time.Second ||
-		cfg.RetryDelay != 30*time.Second {
+		cfg.RetryBase != 10*time.Second || cfg.RetryCap != time.Hour || cfg.MaxAttempts != 10 {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
 }
@@ -61,14 +61,16 @@ func TestLoad_WorkerOverrides(t *testing.T) {
 	t.Setenv("HOOKLINE_DELIVERY_TIMEOUT", "5s")
 	t.Setenv("HOOKLINE_LEASE_DURATION", "1m")
 	t.Setenv("HOOKLINE_POLL_INTERVAL", "250ms")
-	t.Setenv("HOOKLINE_RETRY_DELAY", "2s")
+	t.Setenv("HOOKLINE_RETRY_BASE", "2s")
+	t.Setenv("HOOKLINE_RETRY_CAP", "30s")
+	t.Setenv("HOOKLINE_MAX_ATTEMPTS", "5")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.WorkerConcurrency != 3 || cfg.DeliveryTimeout != 5*time.Second ||
 		cfg.LeaseDuration != time.Minute || cfg.PollInterval != 250*time.Millisecond ||
-		cfg.RetryDelay != 2*time.Second {
+		cfg.RetryBase != 2*time.Second || cfg.RetryCap != 30*time.Second || cfg.MaxAttempts != 5 {
 		t.Errorf("overrides not applied: %+v", cfg)
 	}
 }
@@ -86,7 +88,12 @@ func TestLoad_WorkerValidation(t *testing.T) {
 		{"bad duration", map[string]string{"HOOKLINE_LEASE_DURATION": "soon"}, false},
 		{"zero poll interval", map[string]string{"HOOKLINE_POLL_INTERVAL": "0s"}, false},
 		{"zero timeout", map[string]string{"HOOKLINE_DELIVERY_TIMEOUT": "0s"}, false},
-		{"zero retry delay", map[string]string{"HOOKLINE_RETRY_DELAY": "0s"}, false},
+		{"zero retry base", map[string]string{"HOOKLINE_RETRY_BASE": "0s"}, false},
+		{"cap equal to base", map[string]string{"HOOKLINE_RETRY_BASE": "5s", "HOOKLINE_RETRY_CAP": "5s"}, true},
+		{"cap below base", map[string]string{"HOOKLINE_RETRY_BASE": "30s", "HOOKLINE_RETRY_CAP": "10s"}, false},
+		{"zero max attempts", map[string]string{"HOOKLINE_MAX_ATTEMPTS": "0"}, false},
+		{"one max attempt", map[string]string{"HOOKLINE_MAX_ATTEMPTS": "1"}, true},
+		{"non-integer max attempts", map[string]string{"HOOKLINE_MAX_ATTEMPTS": "many"}, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
