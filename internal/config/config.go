@@ -9,19 +9,21 @@ import (
 )
 
 type Config struct {
-	HTTPAddr           string
-	DatabaseURL        string
-	LogLevel           string
-	AllowHTTPEndpoints bool
-
-	WorkerConcurrency   int
-	DeliveryTimeout     time.Duration
-	LeaseDuration       time.Duration
-	PollInterval        time.Duration
-	RetryBase           time.Duration
-	RetryCap            time.Duration
-	MaxAttempts         int
+	HTTPAddr            string
+	DatabaseURL         string
+	LogLevel            string
+	AllowHTTPEndpoints  bool
 	AllowPrivateTargets bool
+
+	WorkerConcurrency int
+	DeliveryTimeout   time.Duration
+	LeaseDuration     time.Duration
+	PollInterval      time.Duration
+	RetryBase         time.Duration
+	RetryCap          time.Duration
+	MaxAttempts       int
+	BreakerThreshold  int
+	BreakerPause      time.Duration
 }
 
 func Load() (Config, error) {
@@ -62,6 +64,12 @@ func Load() (Config, error) {
 	if cfg.MaxAttempts, err = getInt("HOOKLINE_MAX_ATTEMPTS", 10); err != nil {
 		return Config{}, err
 	}
+	if cfg.BreakerThreshold, err = getInt("HOOKLINE_BREAKER_THRESHOLD", 5); err != nil {
+		return Config{}, err
+	}
+	if cfg.BreakerPause, err = getDuration("HOOKLINE_BREAKER_PAUSE", time.Minute); err != nil {
+		return Config{}, err
+	}
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
 	}
@@ -85,6 +93,10 @@ func (c Config) validate() error {
 	case c.LeaseDuration < 2*c.DeliveryTimeout:
 		return fmt.Errorf("HOOKLINE_LEASE_DURATION (%v) must be at least twice HOOKLINE_DELIVERY_TIMEOUT (%v)",
 			c.LeaseDuration, c.DeliveryTimeout)
+	case c.BreakerThreshold < 0:
+		return errors.New("HOOKLINE_BREAKER_THRESHOLD must be 0 (disabled) or positive")
+	case c.BreakerThreshold > 0 && c.BreakerPause <= 0:
+		return errors.New("HOOKLINE_BREAKER_PAUSE must be positive when the circuit breaker is enabled")
 	}
 	return nil
 }

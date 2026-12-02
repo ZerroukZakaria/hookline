@@ -16,6 +16,11 @@ var migrationsFS embed.FS
 
 type Store struct {
 	Pool *pgxpool.Pool
+
+	// Breaker configures the per-endpoint circuit breaker applied when delivery
+	// results are recorded. The zero value disables it. Set it before the store
+	// is shared between goroutines.
+	Breaker BreakerSettings
 }
 
 func Open(ctx context.Context, url string) (*Store, error) {

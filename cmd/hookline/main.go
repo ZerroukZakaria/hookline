@@ -53,6 +53,7 @@ func run() error {
 		return err
 	}
 	defer st.Close()
+	st.Breaker = store.BreakerSettings{Threshold: cfg.BreakerThreshold, Pause: cfg.BreakerPause}
 
 	switch cmd {
 	case "migrate":
@@ -122,7 +123,8 @@ func runWorker(ctx context.Context, logger *slog.Logger, cfg config.Config, st *
 		"concurrency", cfg.WorkerConcurrency, "timeout", cfg.DeliveryTimeout.String(),
 		"lease", cfg.LeaseDuration.String(), "poll_interval", cfg.PollInterval.String(),
 		"retry_base", cfg.RetryBase.String(), "retry_cap", cfg.RetryCap.String(),
-		"max_attempts", cfg.MaxAttempts, "allow_private_targets", cfg.AllowPrivateTargets)
+		"max_attempts", cfg.MaxAttempts, "allow_private_targets", cfg.AllowPrivateTargets,
+		"breaker_threshold", cfg.BreakerThreshold, "breaker_pause", cfg.BreakerPause.String())
 	if cfg.AllowPrivateTargets {
 		logger.Warn("SSRF protection is disabled: deliveries may reach private and loopback addresses (development only)")
 	}

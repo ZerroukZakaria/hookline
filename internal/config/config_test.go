@@ -10,6 +10,7 @@ var allEnvKeys = []string{
 	"HOOKLINE_ALLOW_HTTP_ENDPOINTS", "HOOKLINE_ALLOW_PRIVATE_TARGETS",
 	"HOOKLINE_WORKER_CONCURRENCY", "HOOKLINE_DELIVERY_TIMEOUT", "HOOKLINE_LEASE_DURATION",
 	"HOOKLINE_POLL_INTERVAL", "HOOKLINE_RETRY_BASE", "HOOKLINE_RETRY_CAP", "HOOKLINE_MAX_ATTEMPTS",
+	"HOOKLINE_BREAKER_THRESHOLD", "HOOKLINE_BREAKER_PAUSE",
 }
 
 // cleanEnv blanks every Hookline variable for the duration of the test, so
@@ -89,7 +90,8 @@ func TestLoad_WorkerDefaults(t *testing.T) {
 	}
 	if cfg.WorkerConcurrency != 10 || cfg.DeliveryTimeout != 10*time.Second ||
 		cfg.LeaseDuration != 30*time.Second || cfg.PollInterval != time.Second ||
-		cfg.RetryBase != 10*time.Second || cfg.RetryCap != time.Hour || cfg.MaxAttempts != 10 {
+		cfg.RetryBase != 10*time.Second || cfg.RetryCap != time.Hour || cfg.MaxAttempts != 10 ||
+		cfg.BreakerThreshold != 5 || cfg.BreakerPause != time.Minute {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
 }
@@ -104,13 +106,16 @@ func TestLoad_WorkerOverrides(t *testing.T) {
 	t.Setenv("HOOKLINE_RETRY_BASE", "2s")
 	t.Setenv("HOOKLINE_RETRY_CAP", "30s")
 	t.Setenv("HOOKLINE_MAX_ATTEMPTS", "5")
+	t.Setenv("HOOKLINE_BREAKER_THRESHOLD", "3")
+	t.Setenv("HOOKLINE_BREAKER_PAUSE", "20s")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.WorkerConcurrency != 3 || cfg.DeliveryTimeout != 5*time.Second ||
 		cfg.LeaseDuration != time.Minute || cfg.PollInterval != 250*time.Millisecond ||
-		cfg.RetryBase != 2*time.Second || cfg.RetryCap != 30*time.Second || cfg.MaxAttempts != 5 {
+		cfg.RetryBase != 2*time.Second || cfg.RetryCap != 30*time.Second || cfg.MaxAttempts != 5 ||
+		cfg.BreakerThreshold != 3 || cfg.BreakerPause != 20*time.Second {
 		t.Errorf("overrides not applied: %+v", cfg)
 	}
 }
@@ -134,6 +139,12 @@ func TestLoad_WorkerValidation(t *testing.T) {
 		{"zero max attempts", map[string]string{"HOOKLINE_MAX_ATTEMPTS": "0"}, false},
 		{"one max attempt", map[string]string{"HOOKLINE_MAX_ATTEMPTS": "1"}, true},
 		{"non-integer max attempts", map[string]string{"HOOKLINE_MAX_ATTEMPTS": "many"}, false},
+		{"breaker disabled", map[string]string{"HOOKLINE_BREAKER_THRESHOLD": "0"}, true},
+		{"breaker disabled with zero pause", map[string]string{"HOOKLINE_BREAKER_THRESHOLD": "0", "HOOKLINE_BREAKER_PAUSE": "0s"}, true},
+		{"negative breaker threshold", map[string]string{"HOOKLINE_BREAKER_THRESHOLD": "-1"}, false},
+		{"breaker enabled with zero pause", map[string]string{"HOOKLINE_BREAKER_THRESHOLD": "5", "HOOKLINE_BREAKER_PAUSE": "0s"}, false},
+		{"non-integer breaker threshold", map[string]string{"HOOKLINE_BREAKER_THRESHOLD": "lots"}, false},
+		{"bad breaker pause", map[string]string{"HOOKLINE_BREAKER_PAUSE": "a while"}, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -61,6 +61,7 @@ WITH picked AS (
        AND d.next_attempt_at <= now()
        AND (d.locked_until IS NULL OR d.locked_until < now())
        AND e.enabled
+       AND (e.paused_until IS NULL OR e.paused_until <= now())
      ORDER BY d.next_attempt_at
      LIMIT $1
        FOR UPDATE OF d SKIP LOCKED
@@ -81,7 +82,9 @@ SELECT c.id::text, c.attempt_count, c.replay_base, ev.id::text, ev.type, ev.payl
 
 // ClaimDeliveries leases up to limit due deliveries to the caller for the lease
 // duration. A delivery whose lease has expired (for example because its worker
-// crashed) is claimable again. Concurrent callers never receive the same delivery.
+// crashed) is claimable again. Deliveries of disabled endpoints and of endpoints
+// whose circuit is open are skipped. Concurrent callers never receive the same
+// delivery.
 func (s *Store) ClaimDeliveries(ctx context.Context, limit int, lease time.Duration) ([]Claim, error) {
 	if limit <= 0 {
 		return nil, nil
@@ -119,8 +122,12 @@ SELECT $1::uuid, $2::int, $3::timestamptz, $4::int, $5::int, NULLIF($6::text, ''
 // attempt itself is always recorded when the delivery still exists, because
 // the HTTP request really happened.
 //
+// When the result is applied, the endpoint's circuit breaker state is updated
+// in the same transaction (lock order: delivery row, then endpoint row).
+//
 // If another worker has claimed the delivery since (or it already finished),
-// the state is left untouched and ErrLeaseLost is returned.
+// the state is left untouched, the breaker is not updated, and ErrLeaseLost
+// is returned.
 func (s *Store) CompleteDelivery(ctx context.Context, c Claim, r AttemptResult) error {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
@@ -161,6 +168,13 @@ func (s *Store) CompleteDelivery(ctx context.Context, c Claim, r AttemptResult) 
 	if err != nil {
 		return fmt.Errorf("record attempt: %w", err)
 	}
+
+	if tag.RowsAffected() > 0 {
+		if err := s.Breaker.recordOutcome(ctx, tx, c.EndpointID, r.Delivered); err != nil {
+			return fmt.Errorf("update circuit breaker: %w", err)
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
