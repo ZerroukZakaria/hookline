@@ -32,11 +32,14 @@ type Sender struct {
 	rand   func() float64
 }
 
-// New returns a Sender. Redirects are never followed: a 3xx counts as a failure.
-func New(timeout time.Duration, policy RetryPolicy) *Sender {
+// New returns a Sender. Redirects are never followed: a 3xx counts as a
+// failure. Unless allowPrivate is true, connections to loopback, private,
+// link-local and other non-public addresses are refused (SSRF protection).
+func New(timeout time.Duration, policy RetryPolicy, allowPrivate bool) *Sender {
 	return &Sender{
 		client: &http.Client{
-			Timeout: timeout,
+			Timeout:   timeout,
+			Transport: newTransport(allowPrivate),
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

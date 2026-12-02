@@ -117,12 +117,15 @@ func runWorker(ctx context.Context, logger *slog.Logger, cfg config.Config, st *
 		Cap:         cfg.RetryCap,
 		MaxAttempts: cfg.MaxAttempts,
 	}
-	sender := delivery.New(cfg.DeliveryTimeout, policy)
+	sender := delivery.New(cfg.DeliveryTimeout, policy, cfg.AllowPrivateTargets)
 	logger.Info("worker started",
 		"concurrency", cfg.WorkerConcurrency, "timeout", cfg.DeliveryTimeout.String(),
 		"lease", cfg.LeaseDuration.String(), "poll_interval", cfg.PollInterval.String(),
 		"retry_base", cfg.RetryBase.String(), "retry_cap", cfg.RetryCap.String(),
-		"max_attempts", cfg.MaxAttempts)
+		"max_attempts", cfg.MaxAttempts, "allow_private_targets", cfg.AllowPrivateTargets)
+	if cfg.AllowPrivateTargets {
+		logger.Warn("SSRF protection is disabled: deliveries may reach private and loopback addresses (development only)")
+	}
 	worker.Run(ctx, st, sender, worker.Options{
 		Concurrency:  cfg.WorkerConcurrency,
 		Lease:        cfg.LeaseDuration,

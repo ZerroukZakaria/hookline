@@ -5,8 +5,25 @@ import (
 	"time"
 )
 
+var allEnvKeys = []string{
+	"HOOKLINE_DATABASE_URL", "HOOKLINE_HTTP_ADDR", "HOOKLINE_LOG_LEVEL",
+	"HOOKLINE_ALLOW_HTTP_ENDPOINTS", "HOOKLINE_ALLOW_PRIVATE_TARGETS",
+	"HOOKLINE_WORKER_CONCURRENCY", "HOOKLINE_DELIVERY_TIMEOUT", "HOOKLINE_LEASE_DURATION",
+	"HOOKLINE_POLL_INTERVAL", "HOOKLINE_RETRY_BASE", "HOOKLINE_RETRY_CAP", "HOOKLINE_MAX_ATTEMPTS",
+}
+
+// cleanEnv blanks every Hookline variable for the duration of the test, so
+// results do not depend on the developer's shell (dev.ps1 and the e2e script
+// set several of them). Add new variables to allEnvKeys.
+func cleanEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range allEnvKeys {
+		t.Setenv(k, "")
+	}
+}
+
 func TestLoad_DefaultsAndRequired(t *testing.T) {
-	t.Setenv("HOOKLINE_DATABASE_URL", "")
+	cleanEnv(t)
 	if _, err := Load(); err == nil {
 		t.Fatal("expected error when HOOKLINE_DATABASE_URL is missing")
 	}
@@ -22,9 +39,9 @@ func TestLoad_DefaultsAndRequired(t *testing.T) {
 }
 
 func TestLoad_AllowHTTPEndpoints(t *testing.T) {
+	cleanEnv(t)
 	t.Setenv("HOOKLINE_DATABASE_URL", "postgres://x")
 
-	t.Setenv("HOOKLINE_ALLOW_HTTP_ENDPOINTS", "")
 	cfg, err := Load()
 	if err != nil || cfg.AllowHTTPEndpoints {
 		t.Fatalf("default = (%v, %v), want false", cfg.AllowHTTPEndpoints, err)
@@ -42,7 +59,29 @@ func TestLoad_AllowHTTPEndpoints(t *testing.T) {
 	}
 }
 
+func TestLoad_AllowPrivateTargets(t *testing.T) {
+	cleanEnv(t)
+	t.Setenv("HOOKLINE_DATABASE_URL", "postgres://x")
+
+	cfg, err := Load()
+	if err != nil || cfg.AllowPrivateTargets {
+		t.Fatalf("default = (%v, %v), want false (SSRF protection on)", cfg.AllowPrivateTargets, err)
+	}
+
+	t.Setenv("HOOKLINE_ALLOW_PRIVATE_TARGETS", "true")
+	cfg, err = Load()
+	if err != nil || !cfg.AllowPrivateTargets {
+		t.Fatalf("true = (%v, %v), want true", cfg.AllowPrivateTargets, err)
+	}
+
+	t.Setenv("HOOKLINE_ALLOW_PRIVATE_TARGETS", "sure")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for invalid boolean")
+	}
+}
+
 func TestLoad_WorkerDefaults(t *testing.T) {
+	cleanEnv(t)
 	t.Setenv("HOOKLINE_DATABASE_URL", "postgres://x")
 	cfg, err := Load()
 	if err != nil {
@@ -56,6 +95,7 @@ func TestLoad_WorkerDefaults(t *testing.T) {
 }
 
 func TestLoad_WorkerOverrides(t *testing.T) {
+	cleanEnv(t)
 	t.Setenv("HOOKLINE_DATABASE_URL", "postgres://x")
 	t.Setenv("HOOKLINE_WORKER_CONCURRENCY", "3")
 	t.Setenv("HOOKLINE_DELIVERY_TIMEOUT", "5s")
@@ -97,6 +137,7 @@ func TestLoad_WorkerValidation(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			cleanEnv(t)
 			t.Setenv("HOOKLINE_DATABASE_URL", "postgres://x")
 			for k, v := range tc.env {
 				t.Setenv(k, v)

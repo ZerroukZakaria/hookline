@@ -14,13 +14,14 @@ type Config struct {
 	LogLevel           string
 	AllowHTTPEndpoints bool
 
-	WorkerConcurrency int
-	DeliveryTimeout   time.Duration
-	LeaseDuration     time.Duration
-	PollInterval      time.Duration
-	RetryBase         time.Duration
-	RetryCap          time.Duration
-	MaxAttempts       int
+	WorkerConcurrency   int
+	DeliveryTimeout     time.Duration
+	LeaseDuration       time.Duration
+	PollInterval        time.Duration
+	RetryBase           time.Duration
+	RetryCap            time.Duration
+	MaxAttempts         int
+	AllowPrivateTargets bool
 }
 
 func Load() (Config, error) {
@@ -35,6 +36,9 @@ func Load() (Config, error) {
 
 	var err error
 	if cfg.AllowHTTPEndpoints, err = getBool("HOOKLINE_ALLOW_HTTP_ENDPOINTS", false); err != nil {
+		return Config{}, err
+	}
+	if cfg.AllowPrivateTargets, err = getBool("HOOKLINE_ALLOW_PRIVATE_TARGETS", false); err != nil {
 		return Config{}, err
 	}
 	if cfg.WorkerConcurrency, err = getInt("HOOKLINE_WORKER_CONCURRENCY", 10); err != nil {

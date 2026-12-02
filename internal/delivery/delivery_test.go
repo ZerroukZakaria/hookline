@@ -18,9 +18,10 @@ import (
 
 var testPolicy = RetryPolicy{Base: 10 * time.Second, Cap: time.Hour, MaxAttempts: 5}
 
-// newTestSender returns a Sender whose retry delays carry no jitter: the full computed delay.
+// newTestSender returns a Sender whose retry delays carry no jitter (the full
+// computed delay) and which may connect to loopback test servers.
 func newTestSender(timeout time.Duration) *Sender {
-	s := New(timeout, testPolicy)
+	s := New(timeout, testPolicy, true)
 	s.rand = func() float64 { return 1 }
 	return s
 }
