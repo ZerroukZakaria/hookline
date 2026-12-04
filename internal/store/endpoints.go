@@ -11,12 +11,14 @@ import (
 )
 
 type Endpoint struct {
-	ID         string
-	URL        string
-	Secret     string
-	EventTypes []string
-	Enabled    bool
-	CreatedAt  time.Time
+	ID                  string
+	URL                 string
+	Secret              string
+	EventTypes          []string
+	Enabled             bool
+	CreatedAt           time.Time
+	ConsecutiveFailures int        // consecutive failed delivery attempts (circuit breaker)
+	PausedUntil         *time.Time // set only while the circuit is open
 }
 
 // EndpointPatch holds optional changes. A nil field means "leave unchanged".
@@ -28,13 +30,16 @@ type EndpointPatch struct {
 	Enabled    *bool
 }
 
-const endpointCols = `id::text, url, secret, event_types, enabled, created_at`
+// paused_until is reported only while it lies in the future.
+const endpointCols = `id::text, url, secret, event_types, enabled, created_at,
+	consecutive_failures, CASE WHEN paused_until > now() THEN paused_until END`
 
 const maxListEndpoints = 100
 
 func scanEndpoint(row pgx.Row) (Endpoint, error) {
 	var e Endpoint
-	err := row.Scan(&e.ID, &e.URL, &e.Secret, &e.EventTypes, &e.Enabled, &e.CreatedAt)
+	err := row.Scan(&e.ID, &e.URL, &e.Secret, &e.EventTypes, &e.Enabled, &e.CreatedAt,
+		&e.ConsecutiveFailures, &e.PausedUntil)
 	return e, err
 }
 

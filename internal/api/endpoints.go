@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ZerroukZakaria/hookline/internal/auth"
-	"github.com/ZerroukZakaria/hookline/internal/store"
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/ZerroukZakaria/hookline/internal/auth"
+	"github.com/ZerroukZakaria/hookline/internal/store"
 )
 
 const maxBodyBytes = 64 << 10 // 64 KiB for management requests
@@ -37,12 +38,14 @@ type patchEndpointRequest struct {
 }
 
 type endpointResponse struct {
-	ID         string    `json:"id"`
-	URL        string    `json:"url"`
-	EventTypes []string  `json:"event_types"`
-	Enabled    bool      `json:"enabled"`
-	CreatedAt  time.Time `json:"created_at"`
-	Secret     string    `json:"secret,omitempty"`
+	ID                  string     `json:"id"`
+	URL                 string     `json:"url"`
+	EventTypes          []string   `json:"event_types"`
+	Enabled             bool       `json:"enabled"`
+	CreatedAt           time.Time  `json:"created_at"`
+	ConsecutiveFailures int        `json:"consecutive_failures"`
+	PausedUntil         *time.Time `json:"paused_until"`
+	Secret              string     `json:"secret,omitempty"`
 }
 
 func toEndpointResponse(e store.Endpoint, withSecret bool) endpointResponse {
@@ -50,7 +53,10 @@ func toEndpointResponse(e store.Endpoint, withSecret bool) endpointResponse {
 	if types == nil {
 		types = []string{}
 	}
-	resp := endpointResponse{ID: e.ID, URL: e.URL, EventTypes: types, Enabled: e.Enabled, CreatedAt: e.CreatedAt}
+	resp := endpointResponse{
+		ID: e.ID, URL: e.URL, EventTypes: types, Enabled: e.Enabled, CreatedAt: e.CreatedAt,
+		ConsecutiveFailures: e.ConsecutiveFailures, PausedUntil: e.PausedUntil,
+	}
 	if withSecret {
 		resp.Secret = e.Secret
 	}
