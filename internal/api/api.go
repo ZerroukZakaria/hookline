@@ -57,7 +57,7 @@ func NewHandler(st Store, opts Options) http.Handler {
 	mux.Handle("GET /v1/deliveries", s.authed(s.listDeliveries))
 	mux.Handle("GET /v1/deliveries/{id}", s.authed(s.getDelivery))
 	mux.Handle("POST /v1/deliveries/{id}/replay", s.authed(s.replayDelivery))
-	return mux
+	return accessLog(log, mux)
 }
 
 func (s *server) authed(h http.HandlerFunc) http.Handler {
