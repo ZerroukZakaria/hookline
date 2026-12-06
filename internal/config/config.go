@@ -12,6 +12,7 @@ type Config struct {
 	HTTPAddr            string
 	DatabaseURL         string
 	LogLevel            string
+	MetricsAddr         string // empty disables the /metrics listener
 	AllowHTTPEndpoints  bool
 	AllowPrivateTargets bool
 
@@ -31,6 +32,7 @@ func Load() (Config, error) {
 		HTTPAddr:    getenv("HOOKLINE_HTTP_ADDR", ":8080"),
 		DatabaseURL: os.Getenv("HOOKLINE_DATABASE_URL"),
 		LogLevel:    getenv("HOOKLINE_LOG_LEVEL", "info"),
+		MetricsAddr: os.Getenv("HOOKLINE_METRICS_ADDR"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("HOOKLINE_DATABASE_URL is required")

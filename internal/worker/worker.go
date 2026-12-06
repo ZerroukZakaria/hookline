@@ -20,11 +20,27 @@ type Sender interface {
 	Send(ctx context.Context, c store.Claim) store.AttemptResult
 }
 
+// Recorder receives worker events for metrics. Implementations must be safe
+// for concurrent use.
+type Recorder interface {
+	// AttemptFinished is called after every delivery attempt with its result
+	// and the error, if any, from recording that result.
+	AttemptFinished(res store.AttemptResult, recordErr error)
+	// ClaimFailed is called when claiming deliveries fails.
+	ClaimFailed()
+}
+
+type nopRecorder struct{}
+
+func (nopRecorder) AttemptFinished(store.AttemptResult, error) {}
+func (nopRecorder) ClaimFailed()                               {}
+
 type Options struct {
 	Concurrency  int
 	Lease        time.Duration
 	PollInterval time.Duration
 	Logger       *slog.Logger
+	Recorder     Recorder // optional
 }
 
 const completeTimeout = 10 * time.Second
@@ -34,6 +50,7 @@ type runner struct {
 	sender Sender
 	opts   Options
 	log    *slog.Logger
+	rec    Recorder
 }
 
 // Run starts opts.Concurrency workers and blocks until ctx is cancelled and
@@ -46,7 +63,11 @@ func Run(ctx context.Context, st Store, sender Sender, opts Options) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	r := &runner{st: st, sender: sender, opts: opts, log: log}
+	var rec Recorder = nopRecorder{}
+	if opts.Recorder != nil {
+		rec = opts.Recorder
+	}
+	r := &runner{st: st, sender: sender, opts: opts, log: log, rec: rec}
 
 	var wg sync.WaitGroup
 	for i := 0; i < opts.Concurrency; i++ {
@@ -64,6 +85,7 @@ func (r *runner) loop(ctx context.Context) {
 		claims, err := r.st.ClaimDeliveries(ctx, 1, r.opts.Lease)
 		if err != nil {
 			if ctx.Err() == nil {
+				r.rec.ClaimFailed()
 				r.log.Error("claim failed", "error", err)
 			}
 			r.sleep(ctx)
@@ -99,6 +121,7 @@ func (r *runner) process(ctx context.Context, c store.Claim) {
 	cctx, cancel := context.WithTimeout(work, completeTimeout)
 	defer cancel()
 	err := r.st.CompleteDelivery(cctx, c, res)
+	r.rec.AttemptFinished(res, err)
 
 	attrs := []any{
 		"delivery_id", c.DeliveryID, "attempt", c.Attempt,
