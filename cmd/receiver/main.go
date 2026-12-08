@@ -1,9 +1,11 @@
 // Command receiver is a webhook receiver for development, demos and chaos tests.
 // It verifies Hookline signatures and can be told to fail or respond slowly.
+// GET /stats reports what it has received.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -34,18 +37,55 @@ type receiver struct {
 	log      *slog.Logger
 	verified atomic.Int64
 	mu       sync.Mutex
-	seen     map[string]int
+	seen     map[string]int // verified requests per event id
+	acked    map[string]int // 2xx responses per event id
 }
 
 func newHandler(o options, log *slog.Logger) http.Handler {
 	if o.rand == nil {
 		o.rand = rand.Float64
 	}
-	rc := &receiver{opts: o, log: log, seen: map[string]int{}}
+	rc := &receiver{opts: o, log: log, seen: map[string]int{}, acked: map[string]int{}}
 	return http.HandlerFunc(rc.handle)
 }
 
+// statsResponse is the body of GET /stats.
+type statsResponse struct {
+	Requests      int64    `json:"requests"`        // verified requests, including ones answered with 500
+	UniqueEvents  int      `json:"unique_events"`   // distinct event ids among them
+	AckedEvents   int      `json:"acked_events"`    // distinct event ids answered with 2xx
+	DuplicateAcks int      `json:"duplicate_acks"`  // 2xx responses beyond the first for the same event id
+	AckedEventIDs []string `json:"acked_event_ids"` // sorted
+}
+
+func (rc *receiver) stats(w http.ResponseWriter) {
+	rc.mu.Lock()
+	s := statsResponse{
+		Requests:      rc.verified.Load(),
+		UniqueEvents:  len(rc.seen),
+		AckedEvents:   len(rc.acked),
+		AckedEventIDs: make([]string, 0, len(rc.acked)),
+	}
+	for id, n := range rc.acked {
+		s.AckedEventIDs = append(s.AckedEventIDs, id)
+		s.DuplicateAcks += n - 1
+	}
+	rc.mu.Unlock()
+
+	sort.Strings(s.AckedEventIDs)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s)
+}
+
 func (rc *receiver) handle(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/stats" {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		rc.stats(w)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -87,6 +127,10 @@ func (rc *receiver) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "simulated failure", http.StatusInternalServerError)
 		return
 	}
+
+	rc.mu.Lock()
+	rc.acked[id]++
+	rc.mu.Unlock()
 	_, _ = w.Write([]byte("ok"))
 }
 
