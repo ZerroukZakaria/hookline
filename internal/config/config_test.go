@@ -6,7 +6,7 @@ import (
 )
 
 var allEnvKeys = []string{
-	"HOOKLINE_DATABASE_URL", "HOOKLINE_HTTP_ADDR", "HOOKLINE_LOG_LEVEL",
+	"HOOKLINE_DATABASE_URL", "HOOKLINE_HTTP_ADDR", "HOOKLINE_LOG_LEVEL", "HOOKLINE_METRICS_ADDR",
 	"HOOKLINE_ALLOW_HTTP_ENDPOINTS", "HOOKLINE_ALLOW_PRIVATE_TARGETS",
 	"HOOKLINE_WORKER_CONCURRENCY", "HOOKLINE_DELIVERY_TIMEOUT", "HOOKLINE_LEASE_DURATION",
 	"HOOKLINE_POLL_INTERVAL", "HOOKLINE_RETRY_BASE", "HOOKLINE_RETRY_CAP", "HOOKLINE_MAX_ATTEMPTS",
@@ -89,7 +89,7 @@ func TestLoad_WorkerDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.WorkerConcurrency != 10 || cfg.DeliveryTimeout != 10*time.Second ||
-		cfg.LeaseDuration != 30*time.Second || cfg.PollInterval != time.Second ||
+		cfg.LeaseDuration != 30*time.Second || cfg.PollInterval != 200*time.Millisecond ||
 		cfg.RetryBase != 10*time.Second || cfg.RetryCap != time.Hour || cfg.MaxAttempts != 10 ||
 		cfg.BreakerThreshold != 5 || cfg.BreakerPause != time.Minute {
 		t.Errorf("unexpected defaults: %+v", cfg)

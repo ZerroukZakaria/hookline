@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -38,7 +39,7 @@ func (nopRecorder) ClaimFailed()                               {}
 type Options struct {
 	Concurrency  int
 	Lease        time.Duration
-	PollInterval time.Duration
+	PollInterval time.Duration // average pause between claim attempts while idle
 	Logger       *slog.Logger
 	Recorder     Recorder // optional
 }
@@ -51,6 +52,7 @@ type runner struct {
 	opts   Options
 	log    *slog.Logger
 	rec    Recorder
+	rnd    func() float64 // in [0, 1); injectable for tests
 }
 
 // Run starts opts.Concurrency workers and blocks until ctx is cancelled and
@@ -67,7 +69,7 @@ func Run(ctx context.Context, st Store, sender Sender, opts Options) {
 	if opts.Recorder != nil {
 		rec = opts.Recorder
 	}
-	r := &runner{st: st, sender: sender, opts: opts, log: log, rec: rec}
+	r := &runner{st: st, sender: sender, opts: opts, log: log, rec: rec, rnd: rand.Float64}
 
 	var wg sync.WaitGroup
 	for i := 0; i < opts.Concurrency; i++ {
@@ -101,8 +103,18 @@ func (r *runner) loop(ctx context.Context) {
 	}
 }
 
+// jittered spreads d over [d/2, 3d/2) so the average stays d. Workers that
+// start together then stop polling the database in lockstep. rnd returns
+// values in [0, 1).
+func jittered(d time.Duration, rnd func() float64) time.Duration {
+	if d <= 0 {
+		return d
+	}
+	return d/2 + time.Duration(rnd()*float64(d))
+}
+
 func (r *runner) sleep(ctx context.Context) {
-	t := time.NewTimer(r.opts.PollInterval)
+	t := time.NewTimer(jittered(r.opts.PollInterval, r.rnd))
 	defer t.Stop()
 	select {
 	case <-ctx.Done():

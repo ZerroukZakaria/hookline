@@ -54,7 +54,9 @@ func Load() (Config, error) {
 	if cfg.LeaseDuration, err = getDuration("HOOKLINE_LEASE_DURATION", 30*time.Second); err != nil {
 		return Config{}, err
 	}
-	if cfg.PollInterval, err = getDuration("HOOKLINE_POLL_INTERVAL", time.Second); err != nil {
+	// 200ms: with idle workers, delivery latency is roughly the poll interval
+	// divided by the number of workers (see docs/benchmarks.md).
+	if cfg.PollInterval, err = getDuration("HOOKLINE_POLL_INTERVAL", 200*time.Millisecond); err != nil {
 		return Config{}, err
 	}
 	if cfg.RetryBase, err = getDuration("HOOKLINE_RETRY_BASE", 10*time.Second); err != nil {
