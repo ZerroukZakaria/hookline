@@ -1,3 +1,29 @@
+# Hookline: webhook delivery service.
+#
+#   docker compose up -d --build        # postgres, migrate, api, worker
+#   docker compose --profile demo up -d receiver   # optional demo receiver (see README)
+#
+# Every HOOKLINE_* variable below can be set in your shell or in a .env file next
+# to this file. An empty value means "use the application's default".
+
+x-hookline-env: &env
+  HOOKLINE_DATABASE_URL: postgres://hookline:hookline@postgres:5432/hookline?sslmode=disable
+  HOOKLINE_LOG_LEVEL: ${HOOKLINE_LOG_LEVEL:-}
+  HOOKLINE_METRICS_ADDR: ${HOOKLINE_METRICS_ADDR:-}
+  # Safe defaults: https endpoints only, no private/loopback targets.
+  # Demo and local development set both to true.
+  HOOKLINE_ALLOW_HTTP_ENDPOINTS: ${HOOKLINE_ALLOW_HTTP_ENDPOINTS:-}
+  HOOKLINE_ALLOW_PRIVATE_TARGETS: ${HOOKLINE_ALLOW_PRIVATE_TARGETS:-}
+  HOOKLINE_WORKER_CONCURRENCY: ${HOOKLINE_WORKER_CONCURRENCY:-}
+  HOOKLINE_DELIVERY_TIMEOUT: ${HOOKLINE_DELIVERY_TIMEOUT:-}
+  HOOKLINE_LEASE_DURATION: ${HOOKLINE_LEASE_DURATION:-}
+  HOOKLINE_POLL_INTERVAL: ${HOOKLINE_POLL_INTERVAL:-}
+  HOOKLINE_RETRY_BASE: ${HOOKLINE_RETRY_BASE:-}
+  HOOKLINE_RETRY_CAP: ${HOOKLINE_RETRY_CAP:-}
+  HOOKLINE_MAX_ATTEMPTS: ${HOOKLINE_MAX_ATTEMPTS:-}
+  HOOKLINE_BREAKER_THRESHOLD: ${HOOKLINE_BREAKER_THRESHOLD:-}
+  HOOKLINE_BREAKER_PAUSE: ${HOOKLINE_BREAKER_PAUSE:-}
+
 services:
   postgres:
     image: postgres:17
@@ -18,8 +44,7 @@ services:
   migrate:
     build: .
     command: ["migrate"]
-    environment: &env
-      HOOKLINE_DATABASE_URL: postgres://hookline:hookline@postgres:5432/hookline?sslmode=disable
+    environment: *env
     depends_on:
       postgres:
         condition: service_healthy
@@ -38,10 +63,25 @@ services:
     build: .
     command: ["worker"]
     environment: *env
+    ports:
+      # Only reachable when HOOKLINE_METRICS_ADDR=0.0.0.0:9090 is set (metrics are off by default).
+      - "127.0.0.1:9090:9090"
     stop_grace_period: 30s
     depends_on:
       migrate:
-        condition: service_completed_successfully      
+        condition: service_completed_successfully
+
+  # Demo only: a receiver that verifies Hookline signatures and shows what it got.
+  # It needs the signing secret of the endpoint you register (see README, "Try it").
+  receiver:
+    profiles: ["demo"]
+    build: .
+    entrypoint: ["/receiver"]
+    command: ["-addr", "0.0.0.0:9000"]
+    environment:
+      HOOKLINE_RECEIVER_SECRET: ${HOOKLINE_RECEIVER_SECRET:-}
+    ports:
+      - "127.0.0.1:9000:9000"
 
 volumes:
   pgdata:
