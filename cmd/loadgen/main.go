@@ -2,7 +2,7 @@
 // latency. It starts a tiny in-process receiver, creates endpoints that point
 // at it, ingests events through the API, waits for the queue to drain and reads
 // latencies from the database (delivered_at - created_at), so no client/server
-// clock comparison is involved.
+// clock comparison is involved. On exit it deletes the endpoints it created.
 //
 // The API and the worker must allow http and private targets
 // (HOOKLINE_ALLOW_HTTP_ENDPOINTS and HOOKLINE_ALLOW_PRIVATE_TARGETS), as dev.ps1 sets.
@@ -122,6 +122,10 @@ func run(ctx context.Context, cfg config) error {
 
 	api := newAPIClient(cfg.apiURL, cfg.apiKey, cfg.clients)
 	ids := make([]string, 0, cfg.endpoints)
+	// Runs on every exit path (success, error, Ctrl+C) and reads ids as it
+	// stands then, so endpoints created before a failure are removed too.
+	defer func() { removeEndpoints(api, ids) }()
+
 	for i := 0; i < cfg.endpoints; i++ {
 		id, err := api.createEndpoint(ctx, fmt.Sprintf("http://%s/hook/%d", cfg.sinkAddr, i))
 		if err != nil {
@@ -158,6 +162,9 @@ func run(ctx context.Context, cfg config) error {
 		Deliveries: stats, SinkRequests: snk.count.Load(),
 	}
 	printReport(rep)
+	if w := sinkWarning(rep); w != "" {
+		fmt.Println(w)
+	}
 	if ing.Failed > 0 {
 		return fmt.Errorf("%d events failed to ingest", ing.Failed)
 	}
@@ -236,6 +243,41 @@ func (a *apiClient) createEndpoint(ctx context.Context, url string) (string, err
 		return "", fmt.Errorf("create endpoint: unexpected response %q", resp)
 	}
 	return out.ID, nil
+}
+
+// deleteEndpoint removes an endpoint and, with it, its delivery history.
+func (a *apiClient) deleteEndpoint(ctx context.Context, id string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, a.base+"/v1/endpoints/"+id, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.key)
+	resp, err := a.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// removeEndpoints deletes the endpoints this run created. It uses its own
+// context so it still works after Ctrl+C, and stays silent on success so the
+// result output is unchanged.
+func removeEndpoints(a *apiClient, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, id := range ids {
+		if err := a.deleteEndpoint(ctx, id); err != nil {
+			fmt.Printf("warning: could not delete endpoint %s: %v\n", id, err)
+		}
+	}
 }
 
 // ---- ingest ----
@@ -433,6 +475,18 @@ func (r report) deliveryRate() float64 {
 func (r report) ingestPercentiles() (p50, p95, p99 time.Duration) {
 	l := r.Ingest.Latencies
 	return percentile(l, 0.50), percentile(l, 0.95), percentile(l, 0.99)
+}
+
+// sinkWarning returns a message when the receiver saw a different number of
+// requests than there were finished deliveries (delivered + dead), which means
+// retries happened or requests were lost; empty when the numbers agree.
+func sinkWarning(r report) string {
+	done := r.Deliveries.Delivered + r.Deliveries.Dead
+	if r.SinkRequests == done {
+		return ""
+	}
+	return fmt.Sprintf("warning: the receiver saw %d requests but %d deliveries finished (delivered + dead); check for retries or lost requests before trusting these numbers",
+		r.SinkRequests, done)
 }
 
 func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
