@@ -179,18 +179,26 @@ duplicate acknowledgements, which is at-least-once delivery at work.
 
 Measured on one machine (AMD Ryzen 5 5500, 12 logical processors, 15.9 GB RAM,
 Postgres 17 in Docker Desktop, loopback receiver, so these are upper bounds, not
-production figures). Reproduce with `scripts/bench.ps1`.
+production figures). Single runs, 2,000 events fanned out to 2 endpoints
+(4,000 deliveries), 16 ingest clients, poll interval 1 s unless stated.
+Reproduce with `scripts/bench.ps1`; methodology and limits in
+[`docs/benchmarks.md`](docs/benchmarks.md).
 
 | Scenario | Result |
 |---|---|
-| Ingest, 16 clients, 2 endpoints per event | about 1,150 events/s (API p50 13 ms, p99 27 ms) |
-| Delivery with a **single** worker, saturated | 87 deliveries/s |
+| Ingest, 16 clients | 890 to 1,251 events/s (API p50 12 to 17 ms, p99 21 to 41 ms); slower with more workers because API and workers share the database |
+| Saturated delivery, 1 worker | 79 deliveries/s |
+| Saturated delivery, 5 workers | 315 deliveries/s |
+| Saturated delivery, 10 workers | 550 deliveries/s |
+| Saturated delivery, 20 workers | 825 deliveries/s |
 | 10 workers at 200 deliveries/s, poll interval 1 s | end-to-end latency p50 0.141 s, p99 0.449 s |
 | 10 workers at 200 deliveries/s, poll interval 100 ms | end-to-end latency p50 0.022 s, p99 0.046 s |
 
+Delivery throughput scales sublinearly (80%, 70% and 52% efficiency at 5, 10 and
+20 workers) because all workers and the API contend for one Postgres. In the
+saturated runs, end-to-end latency is queue wait, not the cost of one delivery.
 Idle workers poll the database, so latency is roughly the poll interval divided
-by the number of workers; the default is 200 ms (with jitter). Under a saturating
-burst, end-to-end latency is dominated by queue wait. Listening with
+by the number of workers; the default is 200 ms (with jitter). Listening with
 `LISTEN/NOTIFY` instead of polling is the obvious next step.
 
 ## Configuration
@@ -249,7 +257,7 @@ internal/signing  signature creation and verification
 internal/metrics  Prometheus metrics
 internal/config   environment configuration and validation
 scripts           dev, end-to-end, chaos and benchmark scripts (PowerShell)
-docs              design decisions
+docs              design decisions, benchmarks, case study
 ```
 
 ## Development (Windows PowerShell)
