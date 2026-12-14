@@ -1,4 +1,4 @@
-    # Hookline: case study
+# Hookline: case study
 
 A webhook delivery service in Go and PostgreSQL. Applications send events through an API, and Hookline delivers them to registered HTTP endpoints with signing, retries, a circuit breaker and a dead-letter state.
 
@@ -29,16 +29,18 @@ Semantics are explicit: at-least-once delivery, no ordering guarantee, idempoten
 
 ## Results
 
-Measured on an AMD Ryzen 5 5500 (12 logical processors, 15.9 GB RAM) with Postgres 17 in Docker Desktop and a loopback always-200 sink, without signature verification on the receiver:
+Measured on an AMD Ryzen 5 5500 (12 logical processors, 15.9 GB RAM) with Postgres 17 in Docker Desktop and a loopback always-200 sink, without signature verification on the receiver. Single runs of 2000 events fanned out to 2 endpoints (4000 deliveries), poll interval 1 s.
 
-| Scenario | Result |
-|---|---|
-| Saturated ingest, 1 worker | 1148 events/s (p50/p95/p99: 13/21/27 ms) |
-| Saturated delivery, 1 worker, 1 s poll | 87 deliveries/s; 4000 delivered, 0 dead |
-| 10 workers, 200 deliveries/s, 1 s poll | end-to-end p50 0.141 s, p95 0.304 s, p99 0.449 s |
-| 10 workers, 200 deliveries/s, 100 ms poll | end-to-end p50 0.022 s, p95 0.038 s, p99 0.046 s |
+| Workers | Deliveries/s | Scaling vs 1 worker | Ingest events/s | Delivered / dead |
+|---|---|---|---|---|
+| 1 | 79 | 1.0x | 1251 | 4000 / 0 |
+| 5 | 315 | 4.0x | 1014 | 4000 / 0 |
+| 10 | 550 | 7.0x | 1037 | 4000 / 0 |
+| 20 | 825 | 10.4x | 890 | 4000 / 0 |
 
-Idle delivery latency is roughly the poll interval divided by the number of workers. In the saturated run, the end-to-end figure is queue wait rather than delivery time. Ingest throughput fell as workers were added, because the API and workers share one database.
+At a steady 200 deliveries/s with 10 workers, end-to-end latency was p50 0.141 s, p99 0.449 s with a 1 s poll interval, and p50 0.022 s, p99 0.046 s with a 100 ms poll interval.
+
+Delivery throughput scales sublinearly because the workers and the API share one database; ingest throughput fell from 1251 to 890 events/s as workers were added. In the saturated runs, the end-to-end figure is queue wait rather than delivery time. Idle delivery latency is roughly the poll interval divided by the number of workers. Full methodology and limits: [docs/benchmarks.md](benchmarks.md).
 
 ## Limitations
 
